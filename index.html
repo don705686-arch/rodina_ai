@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -13,14 +12,19 @@ h1{margin:0;color:#e8c982;letter-spacing:2px}
 main{max-width:760px;margin:auto;padding:15px}
 .card{background:#1d2b33;border:1px solid #40515a;border-radius:12px;padding:16px;margin:14px 0}
 h2{font-size:19px;color:#e8c982}
-input,textarea{width:100%;padding:12px;margin:7px 0 12px;border-radius:7px;border:1px solid #657780;background:#101820;color:white;font-size:16px}
-textarea{min-height:100px}
+h3{font-size:17px;color:#e8c982}
+input,textarea,select{width:100%;padding:12px;margin:7px 0 12px;border-radius:7px;border:1px solid #657780;background:#101820;color:white;font-size:16px}
+textarea{min-height:100px;resize:vertical}
 button{background:#b18b4e;color:#101820;border:0;border-radius:7px;padding:12px;margin:5px 3px;font-weight:bold;font-size:15px}
 .secondary{background:#40545e;color:white}
 .scene{border-top:1px solid #52616a;padding-top:12px;margin-top:14px}
-.small{color:#aebbc1;font-size:13px}
+.small{color:#aebbc1;font-size:13px;line-height:1.45}
 .status{color:#a9d9a9;font-size:13px}
 a{color:#e8c982}
+label{display:block;color:#d8d2c5;font-size:14px;margin-top:5px}
+.scene-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.scene-grid>div{min-width:0}
+@media(max-width:480px){.scene-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -38,6 +42,7 @@ a{color:#e8c982}
 
 <div class="card">
 <h2>Сцены клипа</h2>
+<p class="small">Для каждой сцены можно отдельно задать длительность, движение камеры и действие персонажей.</p>
 <div id="scenes"></div>
 <button onclick="addScene()">＋ Добавить сцену</button>
 </div>
@@ -53,7 +58,8 @@ a{color:#e8c982}
 
 <div class="card">
 <h2>Видеогенератор</h2>
-<a href="https://loremotion.com/generate" target="_blank">Открыть LoreMotion</a>
+<a href="https://loremotion.com/generate" target="_blank" rel="noopener">Открыть LoreMotion</a>
+<p class="small">На этом этапе редактор готовит подробный промт. Само видео будет создаваться во внешнем видеогенераторе.</p>
 </div>
 </main>
 
@@ -61,167 +67,236 @@ a{color:#e8c982}
 const KEY="rodina_ai_project_v2";
 let scenes=[];
 
+const durationOptions=[
+  ["3","3 секунды"],["4","4 секунды"],["5","5 секунд"],
+  ["6","6 секунд"],["8","8 секунд"],["10","10 секунд"]
+];
+const cameraOptions=[
+  ["static","Камера неподвижна"],
+  ["push","Медленное приближение"],
+  ["pull","Медленное отдаление"],
+  ["pan-left","Плавное движение влево"],
+  ["pan-right","Плавное движение вправо"],
+  ["tilt","Плавное движение вверх или вниз"],
+  ["tracking","Камера следует за героем"]
+];
+const actionOptions=[
+  ["still","Персонаж почти неподвижен"],
+  ["walk","Спокойная ходьба"],
+  ["turn","Поворот головы или корпуса"],
+  ["gesture","Естественный жест рукой"],
+  ["interact","Взаимодействие с другим героем"],
+  ["daily","Обычное повседневное действие"]
+];
+
 function data(){
-return {
-project:document.getElementById("project").value,
-scenes:scenes
-};
+  return {project:document.getElementById("project").value,scenes:scenes};
 }
-
+function setStatus(message){
+  const el=document.getElementById("status");
+  if(el)el.textContent=message;
+}
 function autosave(){
-localStorage.setItem(KEY,JSON.stringify(data()));
-document.getElementById("status").textContent="✓ Автоматически сохранено на устройстве";
+  try{
+    localStorage.setItem(KEY,JSON.stringify(data()));
+    setStatus("✓ Автоматически сохранено на устройстве");
+  }catch(e){
+    setStatus("Не удалось сохранить автоматически. Возможно, память браузера заполнена.");
+  }
 }
-
+function normalizeScene(s){
+  return {
+    title:typeof s.title==="string"?s.title:"",
+    description:typeof s.description==="string"?s.description:"",
+    duration:[3,4,5,6,8,10].includes(Number(s.duration))?Number(s.duration):3,
+    camera:cameraOptions.some(o=>o[0]===s.camera)?s.camera:"static",
+    action:actionOptions.some(o=>o[0]===s.action)?s.action:"still"
+  };
+}
 function addScene(title="",description=""){
-scenes.push({title,description});
-render();
-autosave();
+  scenes.push(normalizeScene({title,description,duration:3,camera:"static",action:"still"}));
+  render();
+  autosave();
 }
-
+function makeSelect(options,value,onchange){
+  const select=document.createElement("select");
+  options.forEach(([v,label])=>{
+    const option=document.createElement("option");
+    option.value=v;
+    option.textContent=label;
+    select.append(option);
+  });
+  select.value=String(value);
+  select.onchange=()=>onchange(select.value);
+  return select;
+}
 function render(){
-const root=document.getElementById("scenes");
-root.innerHTML="";
-scenes.forEach((s,i)=>{
-const div=document.createElement("div");
-div.className="scene";
-const h=document.createElement("h3");
-h.textContent="Сцена "+(i+1);
-const title=document.createElement("input");
-title.placeholder="Название сцены";
-title.value=s.title;
-title.oninput=()=>{s.title=title.value;autosave()};
-const desc=document.createElement("textarea");
-desc.placeholder="Описание сцены, героев, места и действий...";
-desc.value=s.description;
-desc.oninput=()=>{s.description=desc.value;autosave()};
-const copy=document.createElement("button");
-copy.textContent="Копировать промт";
-copy.onclick=()=>{
-const prompt="Клип: "+data().project+
-"\nСцена: "+s.title+
-"\nОписание: "+s.description+
-"\nСохранять одинаковую внешность героев, дом и визуальную непрерывность.";
-navigator.clipboard.writeText(prompt)
-.then(()=>alert("Промт скопирован"))
-.catch(()=>alert("Не удалось скопировать промт"));
-};
-const del=document.createElement("button");
-del.className="secondary";
-del.textContent="Удалить сцену";
-del.onclick=()=>{
-if(confirm("Удалить эту сцену?")){
-scenes.splice(i,1);
-render();
-autosave();
-}
-};
-div.append(h,title,desc,copy,del);
-root.append(div);
-});
+  const root=document.getElementById("scenes");
+  root.innerHTML="";
+  scenes.forEach((s,i)=>{
+    const div=document.createElement("div");
+    div.className="scene";
+    const h=document.createElement("h3");
+    h.textContent="Сцена "+(i+1);
+
+    const title=document.createElement("input");
+    title.placeholder="Название сцены";
+    title.value=s.title;
+    title.oninput=()=>{s.title=title.value;autosave()};
+
+    const desc=document.createElement("textarea");
+    desc.placeholder="Описание сцены, героев, места и действий...";
+    desc.value=s.description;
+    desc.oninput=()=>{s.description=desc.value;autosave()};
+
+    const grid=document.createElement("div");
+    grid.className="scene-grid";
+
+    const durationWrap=document.createElement("div");
+    const durationLabel=document.createElement("label");
+    durationLabel.textContent="Длительность";
+    durationWrap.append(durationLabel,makeSelect(durationOptions,s.duration,v=>{s.duration=Number(v);autosave()}));
+
+    const cameraWrap=document.createElement("div");
+    const cameraLabel=document.createElement("label");
+    cameraLabel.textContent="Движение камеры";
+    cameraWrap.append(cameraLabel,makeSelect(cameraOptions,s.camera,v=>{s.camera=v;autosave()}));
+
+    const actionWrap=document.createElement("div");
+    const actionLabel=document.createElement("label");
+    actionLabel.textContent="Действие персонажей";
+    actionWrap.append(actionLabel,makeSelect(actionOptions,s.action,v=>{s.action=v;autosave()}));
+
+    grid.append(durationWrap,cameraWrap,actionWrap);
+
+    const copy=document.createElement("button");
+    copy.textContent="Копировать промт";
+    copy.onclick=()=>{
+      const cameraText=cameraOptions.find(o=>o[0]===s.camera)[1];
+      const actionText=actionOptions.find(o=>o[0]===s.action)[1];
+      const prompt=
+        "Клип: "+data().project+
+        "\nСцена: "+s.title+
+        "\nДлительность: "+s.duration+" секунд"+
+        "\nОписание: "+s.description+
+        "\nДвижение камеры: "+cameraText+
+        "\nДействие персонажей: "+actionText+
+        "\nСохранять одинаковую внешность героев, один и тот же дом, одежду и визуальную непрерывность между сценами. Движения естественные, плавные, без резких изменений внешности и окружения.";
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(prompt)
+          .then(()=>alert("Промт скопирован"))
+          .catch(()=>alert("Не удалось скопировать промт. Проверь разрешения браузера."));
+      }else{
+        alert("Этот браузер не поддерживает копирование из страницы.");
+      }
+    };
+
+    const del=document.createElement("button");
+    del.className="secondary";
+    del.textContent="Удалить сцену";
+    del.onclick=()=>{
+      if(confirm("Удалить эту сцену?")){
+        scenes.splice(i,1);
+        render();
+        autosave();
+      }
+    };
+    div.append(h,title,desc,grid,copy,del);
+    root.append(div);
+  });
 }
 
 document.getElementById("project").addEventListener("input",autosave);
 
 async function makeKey(password,salt){
-const enc=new TextEncoder();
-const material=await crypto.subtle.importKey(
-"raw",enc.encode(password),"PBKDF2",false,["deriveKey"]
-);
-return crypto.subtle.deriveKey({
-name:"PBKDF2",salt:salt,iterations:250000,hash:"SHA-256"
-},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const enc=new TextEncoder();
+  const material=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {name:"PBKDF2",salt:salt,iterations:250000,hash:"SHA-256"},
+    material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]
+  );
 }
-
 async function exportBackup(){
-const password=prompt("Придумай кодовое слово для защиты копии:");
-if(!password || password.length<6){
-alert("Кодовое слово должно содержать не менее 6 символов.");
-return;
+  const password=prompt("Придумай кодовое слово для защиты копии:");
+  if(!password||password.length<6){
+    alert("Кодовое слово должно содержать не менее 6 символов.");
+    return;
+  }
+  try{
+    const enc=new TextEncoder();
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const key=await makeKey(password,salt);
+    const encrypted=await crypto.subtle.encrypt(
+      {name:"AES-GCM",iv:iv},key,enc.encode(JSON.stringify(data()))
+    );
+    const packageData={
+      format:"RODINA-AI",version:2,
+      salt:Array.from(salt),iv:Array.from(iv),data:Array.from(new Uint8Array(encrypted))
+    };
+    const blob=new Blob([JSON.stringify(packageData)],{type:"application/json"});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download="rodina-ai-backup.rodina";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),3000);
+    alert("Зашифрованная копия подготовлена.");
+  }catch(e){
+    alert("Не удалось создать копию. Проверь работу браузера.");
+  }
 }
-try{
-const enc=new TextEncoder();
-const salt=crypto.getRandomValues(new Uint8Array(16));
-const iv=crypto.getRandomValues(new Uint8Array(12));
-const key=await makeKey(password,salt);
-const encrypted=await crypto.subtle.encrypt(
-{name:"AES-GCM",iv:iv},key,enc.encode(JSON.stringify(data()))
-);
-const bytes=new Uint8Array(encrypted);
-const packageData={
-format:"RODINA-AI",
-version:2,
-salt:Array.from(salt),
-iv:Array.from(iv),
-data:Array.from(bytes)
-};
-const blob=new Blob([JSON.stringify(packageData)],{type:"application/json"});
-const url=URL.createObjectURL(blob);
-const a=document.createElement("a");
-a.href=url;
-a.download="rodina-ai-backup.rodina";
-a.click();
-setTimeout(()=>URL.revokeObjectURL(url),3000);
-alert("Зашифрованная копия подготовлена.");
-}catch(e){
-alert("Не удалось создать копию. Проверь работу браузера.");
-}
-}
-
 async function importBackup(event){
-const file=event.target.files[0];
-if(!file)return;
-try{
-const pkg=JSON.parse(await file.text());
-if(pkg.format!=="RODINA-AI")throw new Error("Формат файла не распознан");
-const password=prompt("Введи кодовое слово резервной копии:");
-if(!password)return;
-const salt=new Uint8Array(pkg.salt);
-const iv=new Uint8Array(pkg.iv);
-const encrypted=new Uint8Array(pkg.data);
-const key=await makeKey(password,salt);
-const decrypted=await crypto.subtle.decrypt(
-{name:"AES-GCM",iv:iv},key,encrypted
-);
-const restored=JSON.parse(new TextDecoder().decode(decrypted));
-if(!restored || !Array.isArray(restored.scenes))throw new Error("Неверная структура");
-if(!confirm("Заменить текущий проект восстановленной копией?"))return;
-document.getElementById("project").value=restored.project||"РОДИНА";
-scenes=restored.scenes;
-render();
-autosave();
-alert("Проект успешно восстановлен!");
-}catch(e){
-alert("Не удалось открыть копию. Проверь файл и кодовое слово.");
-}finally{
-event.target.value="";
+  const file=event.target.files[0];
+  if(!file)return;
+  try{
+    const pkg=JSON.parse(await file.text());
+    if(pkg.format!=="RODINA-AI"||!Array.isArray(pkg.salt)||!Array.isArray(pkg.iv)||!Array.isArray(pkg.data)){
+      throw new Error("Формат файла не распознан");
+    }
+    const password=prompt("Введи кодовое слово резервной копии:");
+    if(!password)return;
+    const key=await makeKey(password,new Uint8Array(pkg.salt));
+    const decrypted=await crypto.subtle.decrypt(
+      {name:"AES-GCM",iv:new Uint8Array(pkg.iv)},key,new Uint8Array(pkg.data)
+    );
+    const restored=JSON.parse(new TextDecoder().decode(decrypted));
+    if(!restored||!Array.isArray(restored.scenes))throw new Error("Неверная структура");
+    if(!confirm("Заменить текущий проект восстановленной копией?"))return;
+    document.getElementById("project").value=restored.project||"РОДИНА";
+    scenes=restored.scenes.map(normalizeScene);
+    render();
+    autosave();
+    alert("Проект успешно восстановлен!");
+  }catch(e){
+    alert("Не удалось открыть копию. Проверь файл и кодовое слово.");
+  }finally{
+    event.target.value="";
+  }
 }
-}
-
 function load(){
-try{
-const saved=localStorage.getItem(KEY);
-if(saved){
-const parsed=JSON.parse(saved);
-document.getElementById("project").value=parsed.project||"РОДИНА";
-scenes=Array.isArray(parsed.scenes)?parsed.scenes:[];
-}
-}catch(e){
-scenes=[];
-}
-if(!scenes.length){
-scenes=[
-{title:"Возвращение домой",description:""},
-{title:"Семейная жизнь",description:""},
-{title:"Семейный альбом",description:""},
-{title:"Родная земля и природа",description:""},
-{title:"Труд и созидание",description:""},
-{title:"Светлое будущее",description:""}
-];
-}
-render();
+  try{
+    const saved=localStorage.getItem(KEY);
+    if(saved){
+      const parsed=JSON.parse(saved);
+      document.getElementById("project").value=parsed.project||"РОДИНА";
+      scenes=Array.isArray(parsed.scenes)?parsed.scenes.map(normalizeScene):[];
+    }
+  }catch(e){scenes=[];}
+  if(!scenes.length){
+    scenes=[
+      {title:"Возвращение домой",description:""},
+      {title:"Семейная жизнь",description:""},
+      {title:"Семейный альбом",description:""},
+      {title:"Родная земля и природа",description:""},
+      {title:"Труд и созидание",description:""},
+      {title:"Светлое будущее",description:""}
+    ].map(normalizeScene);
+  }
+  render();
 }
 load();
 </script>
 </body>
 </html>
+
