@@ -25,6 +25,17 @@ label{display:block;color:#d8d2c5;font-size:14px;margin-top:5px}
 .scene-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .scene-grid>div{min-width:0}
 @media(max-width:480px){.scene-grid{grid-template-columns:1fr}}
+
+.montage-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.clip-item{border-top:1px solid #52616a;padding:12px 0;margin-top:8px}
+.clip-item:first-child{border-top:0}
+.clip-head{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.clip-name{font-weight:bold;overflow-wrap:anywhere}
+.trim-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.trim-grid>div{min-width:0}
+.preview-video{width:100%;max-height:320px;background:#05090c;border-radius:8px;margin:8px 0}
+.montage-note{background:#263943;border-radius:8px;padding:10px}
+
 </style>
 </head>
 <body>
@@ -45,6 +56,35 @@ label{display:block;color:#d8d2c5;font-size:14px;margin-top:5px}
 <p class="small">Для каждой сцены можно отдельно задать длительность, движение камеры и действие персонажей.</p>
 <div id="scenes"></div>
 <button onclick="addScene()">＋ Добавить сцену</button>
+</div>
+
+
+<div class="card" id="montageCard">
+<h2>Монтажная мастерская</h2>
+<p class="small">Добавь готовые видеосцены, расставь их по порядку, при необходимости обрежь начало и конец. Исходный звук видео по умолчанию выключен.</p>
+
+<label for="videoFiles">Добавить видеосцены</label>
+<input id="videoFiles" type="file" accept="video/*" multiple>
+<div id="clipList"><p class="small">Пока видеосцены не добавлены.</p></div>
+
+<div class="montage-note">
+  <strong>Музыкальная дорожка</strong>
+  <label for="musicFile">Загрузить музыку</label>
+  <input id="musicFile" type="file" accept="audio/*">
+  <p class="small" id="musicStatus">Музыка пока не добавлена.</p>
+  <label><input id="musicEnabled" type="checkbox" checked style="width:auto;margin:0 6px 0 0"> Воспроизводить музыку при просмотре</label>
+  <button class="secondary" id="removeMusic" type="button">Убрать музыку из проекта</button>
+</div>
+
+<h3>Предварительный просмотр</h3>
+<video id="montagePreview" class="preview-video" controls playsinline></video>
+<audio id="montageAudio" preload="auto"></audio>
+<div class="montage-actions">
+  <button id="playMontage" type="button">▶ Просмотреть клип</button>
+  <button class="secondary" id="stopMontage" type="button">Остановить</button>
+</div>
+<p class="small" id="montageStatus">Добавь видео, чтобы посмотреть последовательность.</p>
+<p class="small">На этом этапе доступен просмотр последовательности и музыки. Создание единого MP4-файла будет следующим отдельным этапом. Видео и музыка хранятся в памяти этого браузера; резервная копия проекта сохраняет настройки и порядок, но не сами медиафайлы.</p>
 </div>
 
 <div class="card">
@@ -89,8 +129,65 @@ const actionOptions=[
   ["daily","Обычное повседневное действие"]
 ];
 
+let montage={clips:[],musicId:null,musicName:""};
+let montageUrls=[];
+let playToken=0;
+let dbPromise=null;
+
 function data(){
-  return {project:document.getElementById("project").value,scenes:scenes};
+  return {project:document.getElementById("project").value,scenes:scenes,montage:montage};
+}
+function openMediaDB(){
+  if(!("indexedDB" in window))return Promise.reject(new Error("IndexedDB недоступна"));
+  if(!dbPromise){
+    dbPromise=new Promise((resolve,reject)=>{
+      const request=indexedDB.open("rodina_ai_media_v1",1);
+      request.onupgradeneeded=()=>{
+        const db=request.result;
+        if(!db.objectStoreNames.contains("media"))db.createObjectStore("media",{keyPath:"id"});
+      };
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error||new Error("Не удалось открыть хранилище"));
+    });
+  }
+  return dbPromise;
+}
+async function mediaPut(record){
+  const db=await openMediaDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("media","readwrite");
+    tx.objectStore("media").put(record);
+    tx.oncomplete=()=>resolve();
+    tx.onerror=()=>reject(tx.error||new Error("Ошибка сохранения медиа"));
+  });
+}
+async function mediaGet(id){
+  const db=await openMediaDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("media","readonly");
+    const req=tx.objectStore("media").get(id);
+    req.onsuccess=()=>resolve(req.result||null);
+    req.onerror=()=>reject(req.error);
+  });
+}
+async function mediaDelete(id){
+  if(!id)return;
+  try{
+    const db=await openMediaDB();
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction("media","readwrite");
+      tx.objectStore("media").delete(id);
+      tx.oncomplete=resolve;
+      tx.onerror=()=>reject(tx.error);
+    });
+  }catch(e){}
+}
+function newMediaId(){
+  return "m_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,9);
+}
+function releaseMontageUrls(){
+  montageUrls.forEach(url=>URL.revokeObjectURL(url));
+  montageUrls=[];
 }
 function setStatus(message){
   const el=document.getElementById("status");
@@ -265,7 +362,11 @@ async function importBackup(event){
     if(!confirm("Заменить текущий проект восстановленной копией?"))return;
     document.getElementById("project").value=restored.project||"РОДИНА";
     scenes=restored.scenes.map(normalizeScene);
+    montage=restored.montage&&Array.isArray(restored.montage.clips)
+      ? restored.montage
+      : {clips:[],musicId:null,musicName:""};
     render();
+    renderMontage();
     autosave();
     alert("Проект успешно восстановлен!");
   }catch(e){
@@ -274,6 +375,172 @@ async function importBackup(event){
     event.target.value="";
   }
 }
+
+function montageStatus(message){
+  const el=document.getElementById("montageStatus");
+  if(el)el.textContent=message;
+}
+function renderMontage(){
+  const list=document.getElementById("clipList");
+  if(!list)return;
+  releaseMontageUrls();
+  list.innerHTML="";
+  if(!montage.clips.length){
+    list.innerHTML='<p class="small">Пока видеосцены не добавлены.</p>';
+  }
+  montage.clips.forEach((clip,index)=>{
+    const item=document.createElement("div");
+    item.className="clip-item";
+    const head=document.createElement("div");
+    head.className="clip-head";
+    const name=document.createElement("div");
+    name.className="clip-name";
+    name.textContent=(index+1)+". "+clip.name;
+    head.append(name);
+    const order=document.createElement("div");
+    const up=document.createElement("button");
+    up.className="secondary";up.type="button";up.textContent="↑";up.disabled=index===0;
+    up.onclick=()=>{[montage.clips[index-1],montage.clips[index]]=[montage.clips[index],montage.clips[index-1]];renderMontage();autosave();};
+    const down=document.createElement("button");
+    down.className="secondary";down.type="button";down.textContent="↓";down.disabled=index===montage.clips.length-1;
+    down.onclick=()=>{[montage.clips[index+1],montage.clips[index]]=[montage.clips[index],montage.clips[index+1]];renderMontage();autosave();};
+    const del=document.createElement("button");
+    del.className="secondary";del.type="button";del.textContent="Удалить";
+    del.onclick=async()=>{if(confirm("Убрать этот видеоролик из монтажной ленты?")){await mediaDelete(clip.id);montage.clips.splice(index,1);renderMontage();autosave();}};
+    order.append(up,down,del);head.append(order);item.append(head);
+
+    const trim=document.createElement("div");trim.className="trim-grid";
+    const startWrap=document.createElement("div");
+    const startLabel=document.createElement("label");startLabel.textContent="Начало, сек.";
+    const start=document.createElement("input");start.type="number";start.min="0";start.step="0.1";start.value=clip.start??0;
+    start.onchange=()=>{clip.start=Math.max(0,Number(start.value)||0);if(clip.end!==null&&clip.end<=clip.start)clip.end=null;autosave();renderMontage();};
+    startWrap.append(startLabel,start);
+    const endWrap=document.createElement("div");
+    const endLabel=document.createElement("label");endLabel.textContent="Конец, сек. (пусто — до конца)";
+    const end=document.createElement("input");end.type="number";end.min="0";end.step="0.1";end.placeholder="До конца";end.value=clip.end??"";
+    end.onchange=()=>{const v=end.value.trim();clip.end=v===""?null:Math.max(0,Number(v)||0);if(clip.end!==null&&clip.end<=clip.start){alert("Конец должен быть позже начала.");clip.end=null;}autosave();renderMontage();};
+    endWrap.append(endLabel,end);trim.append(startWrap,endWrap);item.append(trim);
+
+    const muteLabel=document.createElement("label");
+    const mute=document.createElement("input");mute.type="checkbox";mute.checked=clip.muted!==false;mute.style.width="auto";mute.style.marginRight="6px";
+    mute.onchange=()=>{clip.muted=mute.checked;autosave();};
+    muteLabel.append(mute,document.createTextNode("Отключить исходный звук этого видео"));
+    item.append(muteLabel);
+
+    mediaGet(clip.id).then(record=>{
+      if(!record){const missing=document.createElement("p");missing.className="small";missing.textContent="Файл видео не найден в этом браузере. Добавь его заново.";item.append(missing);}
+      else{
+        const url=URL.createObjectURL(record.blob);montageUrls.push(url);
+        const info=document.createElement("p");info.className="small";
+        const probe=document.createElement("video");probe.preload="metadata";probe.src=url;
+        probe.onloadedmetadata=()=>{info.textContent="Длительность исходного файла: "+probe.duration.toFixed(1)+" сек.";};
+        probe.onerror=()=>{info.textContent="Не удалось прочитать видеофайл."};
+        item.append(info);
+      }
+    }).catch(()=>{});
+    list.append(item);
+  });
+  const musicStatus=document.getElementById("musicStatus");
+  musicStatus.textContent=montage.musicId?"Музыка: "+(montage.musicName||"загружена"):"Музыка пока не добавлена.";
+  document.getElementById("musicEnabled").checked=montage.musicEnabled!==false;
+  if(!montage.clips.length)montageStatus("Добавь видео, чтобы посмотреть последовательность.");
+  else montageStatus("В монтажной ленте: "+montage.clips.length+" видеофрагмент(а).");
+}
+document.getElementById("videoFiles").addEventListener("change",async event=>{
+  const files=Array.from(event.target.files||[]);
+  if(!files.length)return;
+  try{
+    for(const file of files){
+      if(!file.type.startsWith("video/"))continue;
+      const id=newMediaId();
+      await mediaPut({id,blob:file,name:file.name,type:file.type});
+      montage.clips.push({id,name:file.name,start:0,end:null,muted:true});
+    }
+    autosave();renderMontage();
+    montageStatus("Добавлено файлов: "+files.length+". Можно менять порядок стрелками.");
+  }catch(e){
+    alert("Не удалось сохранить видео в памяти браузера. Возможно, не хватает свободного места. Попробуй добавить файлы по одному.");
+  }finally{event.target.value="";}
+});
+document.getElementById("musicFile").addEventListener("change",async event=>{
+  const file=event.target.files&&event.target.files[0];
+  if(!file)return;
+  try{
+    if(montage.musicId)await mediaDelete(montage.musicId);
+    const id=newMediaId();
+    await mediaPut({id,blob:file,name:file.name,type:file.type});
+    montage.musicId=id;montage.musicName=file.name;montage.musicEnabled=true;
+    autosave();renderMontage();
+  }catch(e){alert("Не удалось сохранить музыкальный файл. Проверь свободное место в памяти браузера.");}
+  finally{event.target.value="";}
+});
+document.getElementById("removeMusic").addEventListener("click",async()=>{
+  if(montage.musicId)await mediaDelete(montage.musicId);
+  montage.musicId=null;montage.musicName="";
+  const audio=document.getElementById("montageAudio");audio.pause();audio.removeAttribute("src");audio.load();
+  renderMontage();autosave();
+});
+document.getElementById("musicEnabled").addEventListener("change",event=>{
+  montage.musicEnabled=event.target.checked;autosave();
+  if(!event.target.checked)document.getElementById("montageAudio").pause();
+});
+async function stopMontage(){
+  playToken++;
+  const video=document.getElementById("montagePreview");
+  const audio=document.getElementById("montageAudio");
+  video.pause();audio.pause();
+  montageStatus("Просмотр остановлен.");
+}
+async function playMontage(){
+  if(!montage.clips.length){montageStatus("Сначала добавь хотя бы одно видео.");return;}
+  await stopMontage();
+  const token=playToken;
+  const video=document.getElementById("montagePreview");
+  const audio=document.getElementById("montageAudio");
+  let musicUrl=null;
+  try{
+    if(montage.musicId&&montage.musicEnabled!==false){
+      const musicRecord=await mediaGet(montage.musicId);
+      if(musicRecord){
+        musicUrl=URL.createObjectURL(musicRecord.blob);montageUrls.push(musicUrl);
+        audio.src=musicUrl;audio.currentTime=0;
+        audio.play().catch(()=>montageStatus("Нажми воспроизведение ещё раз, если браузер заблокировал музыку."));
+      }
+    }
+    let index=0;
+    const playNext=async()=>{
+      if(token!==playToken)return;
+      if(index>=montage.clips.length){
+        video.pause();audio.pause();montageStatus("Просмотр последовательности завершён.");return;
+      }
+      const clip=montage.clips[index++];
+      const record=await mediaGet(clip.id);
+      if(token!==playToken)return;
+      if(!record){montageStatus("Не найден файл: "+clip.name+". Добавь его заново.");playNext();return;}
+      const url=URL.createObjectURL(record.blob);montageUrls.push(url);
+      video.pause();video.src=url;video.muted=clip.muted!==false;
+      video.onloadedmetadata=()=>{
+        if(token!==playToken)return;
+        const start=Math.min(Math.max(0,Number(clip.start)||0),Math.max(0,video.duration-0.05));
+        const end=clip.end===null||clip.end===""?video.duration:Math.min(Number(clip.end),video.duration);
+        video.currentTime=start;
+        video.play().catch(()=>montageStatus("Браузер не разрешил воспроизведение. Нажми кнопку просмотра ещё раз."));
+      };
+      video.ontimeupdate=()=>{
+        if(token!==playToken)return;
+        const end=clip.end===null||clip.end===""?video.duration:Math.min(Number(clip.end),video.duration);
+        if(video.currentTime>=end-0.08){video.pause();video.ontimeupdate=null;video.onended=null;playNext();}
+      };
+      video.onended=()=>{if(token===playToken){video.ontimeupdate=null;video.onended=null;playNext();}};
+      video.onerror=()=>{if(token===playToken){montageStatus("Не удалось воспроизвести: "+clip.name);playNext();}};
+    };
+    playNext();
+    montageStatus("Воспроизведение монтажной последовательности…");
+  }catch(e){montageStatus("Не удалось запустить просмотр. Проверь файлы и разрешения браузера.");}
+}
+document.getElementById("playMontage").addEventListener("click",playMontage);
+document.getElementById("stopMontage").addEventListener("click",stopMontage);
+
 function load(){
   try{
     const saved=localStorage.getItem(KEY);
@@ -281,8 +548,11 @@ function load(){
       const parsed=JSON.parse(saved);
       document.getElementById("project").value=parsed.project||"РОДИНА";
       scenes=Array.isArray(parsed.scenes)?parsed.scenes.map(normalizeScene):[];
+      montage=parsed.montage&&Array.isArray(parsed.montage.clips)
+        ? parsed.montage
+        : {clips:[],musicId:null,musicName:""};
     }
-  }catch(e){scenes=[];}
+  }catch(e){scenes=[];montage={clips:[],musicId:null,musicName:""};}
   if(!scenes.length){
     scenes=[
       {title:"Возвращение домой",description:""},
@@ -294,9 +564,9 @@ function load(){
     ].map(normalizeScene);
   }
   render();
+  renderMontage();
 }
 load();
 </script>
 </body>
 </html>
-
