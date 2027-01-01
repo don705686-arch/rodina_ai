@@ -1,0 +1,115 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>РОДИНА AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101820;color:#f1eee5;font-family:Arial,sans-serif}
+header{padding:25px 18px;background:#1d3039;text-align:center}
+h1{margin:0;color:#e8c982;letter-spacing:2px}
+header p{color:#c4cbd0}
+main{max-width:760px;margin:auto;padding:16px}
+.card{background:#1d2b33;border:1px solid #40515a;border-radius:12px;padding:16px;margin:14px 0}
+h2{font-size:19px;color:#e8c982}
+input,textarea{width:100%;padding:12px;margin:6px 0 12px;border-radius:7px;border:1px solid #657780;background:#101820;color:white;font-size:16px}
+textarea{min-height:110px;resize:vertical}
+button{background:#b18b4e;color:#101820;border:0;border-radius:7px;padding:12px 16px;font-weight:bold;font-size:15px;margin:5px 4px 5px 0}
+button.secondary{background:#40545e;color:white}
+.scene{border-top:1px solid #52616a;padding-top:12px;margin-top:14px}
+a{color:#e8c982}
+.small{color:#aebbc1;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>РОДИНА AI</h1>
+<p>Творческая мастерская создания видеоклипов</p>
+</header>
+<main>
+<div class="card">
+<h2>Наш проект</h2>
+<input id="project" value="РОДИНА" placeholder="Название проекта">
+<p class="small">Главный принцип: одна семья, один дом, неизменные лица и предметы на протяжении всего клипа.</p>
+</div>
+
+<div class="card">
+<h2>Сцены клипа</h2>
+<div id="scenes"></div>
+<button onclick="addScene()">＋ Добавить сцену</button>
+<button class="secondary" onclick="save()">Сохранить проект</button>
+</div>
+
+<div class="card">
+<h2>Видеогенератор</h2>
+<p>Подготовь промт сцены и перенеси его в видеогенератор.</p>
+<a href="https://loremotion.com/generate" target="_blank">Открыть LoreMotion</a>
+</div>
+</main>
+<script>
+let scenes=[];
+function addScene(title="",description=""){
+scenes.push({title,description});
+render();
+}
+function render(){
+document.getElementById("scenes").innerHTML="";
+scenes.forEach((s,i)=>{
+let div=document.createElement("div");
+div.className="scene";
+let h=document.createElement("h3");
+h.textContent="Сцена "+(i+1);
+let title=document.createElement("input");
+title.placeholder="Название сцены";
+title.value=s.title;
+title.oninput=()=>s.title=title.value;
+let desc=document.createElement("textarea");
+desc.placeholder="Опиши происходящее, героев, место и движение камеры...";
+desc.value=s.description;
+desc.oninput=()=>s.description=desc.value;
+let copy=document.createElement("button");
+copy.textContent="Копировать промт";
+copy.onclick=()=>{
+let prompt="Клип: "+document.getElementById("project").value+
+"\nСцена: "+s.title+
+"\nОписание: "+s.description+
+"\nСохранять внешность героев, один и тот же дом и визуальную непрерывность.";
+navigator.clipboard.writeText(prompt).then(()=>alert("Промт скопирован"));
+};
+let del=document.createElement("button");
+del.className="secondary";
+del.textContent="Удалить";
+del.onclick=()=>{scenes.splice(i,1);render()};
+div.append(h,title,desc,copy,del);
+document.getElementById("scenes").append(div);
+});
+}
+function save(){
+localStorage.setItem("rodinaProject",JSON.stringify({
+project:document.getElementById("project").value,scenes
+}));
+alert("Проект сохранён на этом устройстве");
+}
+function load(){
+try{
+let data=JSON.parse(localStorage.getItem("rodinaProject"));
+if(data){
+document.getElementById("project").value=data.project||"РОДИНА";
+scenes=data.scenes||[];
+}
+}catch(e){}
+if(!scenes.length){
+addScene("Возвращение домой","");
+addScene("Семейная жизнь","");
+addScene("Семейный альбом","");
+addScene("Родная земля и природа","");
+addScene("Труд и созидание","");
+addScene("Светлое будущее","");
+}else render();
+}
+load();
+</script>
+</body>
+</html>
